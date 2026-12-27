@@ -14,6 +14,7 @@ on PyPI as `sellable-mcp`.
 - `sellable-mcp catalog search --cursor` prints the next page of results. An invalid cursor exits with code 1 (#275, by [haseeb786-code](https://github.com/haseeb786-code)).
 
 ### Fixed
+- Chaos drills use Razorpay test mode only when real test keys are set (`razorpay_credentials_present()`), so the test suite's placeholder keys no longer send requests to api.razorpay.com. The chaos tests now fail if a drill looks up or connects to any host off this machine.
 - The MCP server answers with an error when a request's `params` is not an object or its tool name is not text. Such a request used to end the session (#96, by [SaltGardenia](https://github.com/SaltGardenia)).
 - The MCP server answers with a parse error when a message is not UTF-8 or is nested too deeply. It used to stop over stdio (#276) and drop the connection over HTTP (#277, both by [SaltGardenia](https://github.com/SaltGardenia)).
 - The HTTP server answers a request with a very long number, or with a list as the `params` of a tool call, instead of dropping the connection. A very long number no longer stops the stdio server either (#312).
