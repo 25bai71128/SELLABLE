@@ -12,8 +12,8 @@ If missions show up in the terminal but not in the client, check that both use t
 
 Pick one install method rather than mixing the two:
 
-- **PyPI via pip:** run `python -m pip install sellable-mcp==2.3.0` in a virtual environment, then point the client at that environment's executable.
-- **PyPI via uv:** run `uvx sellable-mcp@2.3.0 demo` to check the pinned release. Configure the client with the absolute path to `uvx` as the command if the client cannot find it, and use `sellable-mcp@2.3.0` as the sole argument.
+- **PyPI via pip:** run `python -m pip install --upgrade sellable-mcp` in a virtual environment, then point the client at that environment's executable.
+- **PyPI via uv:** run `uvx sellable-mcp@latest demo` to check the current release. Configure the client with the absolute path to `uvx` as the command if the client cannot find it, and use `sellable-mcp@latest` as the sole argument.
 
 A Git URL runs code from the repository rather than using that PyPI release.
 
@@ -32,7 +32,7 @@ The stdio server uses UTF-8. If you see the problem only in the client, check th
 
 Run `sellable-mcp audit verify` against the same `SELLABLE_HOME` as the failing process. A broken chain or unreadable line is reported rather than silently skipped. Give the maintainer the error and first bad sequence, if present. Preserve the original state directory; do not edit the log or restart with empty state to retry a purchase. Do not paste private audit rows or credentials into a public issue. See [the fix for damaged audit logs](https://github.com/HarshDubey23/SELLABLE/pull/62) for what the CLI reports.
 
-## `Refusing to expose your private missions without a token`
+## `Refusing to expose your private missions without a valid token`
 
 For a private server you are using on the same computer, keep it on loopback:
 
@@ -40,4 +40,4 @@ For a private server you are using on the same computer, keep it on loopback:
 sellable-mcp serve --http --host 127.0.0.1 --port 8765
 ```
 
-For an intentionally remote private server, follow the [HTTP setup guide](../mcp_server/README.md) and set `SELLABLE_MCP_TOKEN` before listening on a public interface. Do not publish the token or switch private state to the public sample sandbox just to get past the error.
+For an intentionally remote private server, follow the [HTTP setup guide](../mcp_server/README.md) and set `SELLABLE_MCP_TOKEN` (32 or more ASCII characters) before listening on a public interface. Do not publish the token or switch private state to the public sample sandbox just to get past the error.
