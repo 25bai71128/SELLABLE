@@ -250,9 +250,12 @@ def _local(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int:
     elif a.cmd == "mission" and a.action == "revoke":
         ms = store.missions()
         if a.mission_id not in ms:
-            print(f"unknown mission {a.mission_id}")
+            print(f"unknown mission {a.mission_id}", file=sys.stderr)
             return 1
         store.audit_entries()
+        if ms[a.mission_id].get("revoked"):
+            print(f"already revoked {a.mission_id}")
+            return 0
         ms[a.mission_id]["revoked"] = True
         store.save_missions(ms)
         store.append_audit({"type": "MISSION_REVOKED", "mission_id": a.mission_id, "by": "user-cli"})
@@ -260,7 +263,7 @@ def _local(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int:
     elif a.cmd == "mission" and a.action == "inspect":
         res = _inspect(a.mission_id)
         if res is None:
-            print(f"unknown mission {a.mission_id}")
+            print(f"unknown mission {a.mission_id}", file=sys.stderr)
             return 1
         _print(res)
     elif a.cmd == "catalog" and a.action == "categories":
