@@ -745,6 +745,20 @@ def test_cli_audit_log_zero_limit_means_all(setup):
     assert [x["type"] for x in rows] == ["MISSION_SIGNED"]
 
 
+def test_cli_mission_new_trims_category_names_and_rejects_trimmed_overlap(tmp_path):
+    ok = cli(tmp_path, "mission", "new", "--budget", "1000",
+             "--category", " books ", "--forbid", " Electronics ")
+    assert ok.returncode == 0, ok.stderr
+    mission = json.loads(ok.stdout)
+    assert mission["allowed_categories"] == ["books"]
+    assert mission["forbidden_categories"] == ["electronics"]
+
+    overlap = cli(tmp_path, "mission", "new", "--budget", "1000",
+                  "--category", " Books ", "--forbid", "books")
+    assert overlap.returncode == 2
+    assert "books is both allowed and forbidden" in overlap.stderr
+
+
 def test_cli_mission_inspect(setup):
     c, mid, home = setup
     sku = cheapest(c, "books")
