@@ -13,7 +13,7 @@
     sellable-mcp orders get <order_id>
     sellable-mcp audit verify
     sellable-mcp audit log [--limit 20] [--mission <id>]
-    sellable-mcp config [--client claude|cursor|vscode|windsurf|gemini|codex|goose]   # MCP client config snippet
+    sellable-mcp config [--client claude|cursor|vscode|windsurf|gemini|codex|goose|zed|cline]   # MCP client config snippet
     sellable-mcp demo            # offline run: one proposal approved, one rejected, audit verified
     sellable-mcp --version       # prints the installed version
 """
@@ -120,6 +120,10 @@ def _client_config(client: str | None) -> dict:
         server["env"] = {"SELLABLE_HOME": str(Path(home).expanduser().absolute())}
     if client == "vscode":  # VS Code's .vscode/mcp.json uses "servers" and an explicit type
         return {"servers": {"sellable": {"type": "stdio", **server}}}
+    if client == "zed":
+        return {"context_servers": {"sellable": server}}
+    if client == "cline" and not server["args"]:
+        del server["args"]
     return {"mcpServers": {"sellable": server}}
 
 
@@ -203,7 +207,7 @@ def _run(argv: list[str]) -> int:
     al.add_argument("--limit", type=_audit_limit, default=20, help="last N events (default 20, 0 for all)")
     al.add_argument("--mission", help="show only events for this mission ID")
     command(sub, "config", "print a client configuration snippet").add_argument(
-        "--client", choices=["claude", "cursor", "vscode", "windsurf", "gemini", "codex", "goose"],
+        "--client", choices=["claude", "cursor", "vscode", "windsurf", "gemini", "codex", "goose", "zed", "cline"],
         help="choose the target MCP client")
     command(sub, "demo", "offline run in a throwaway directory: two simulated proposals, "
             "one approved and one rejected, audit verified")
