@@ -376,6 +376,9 @@ def _local(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int:
     elif a.cmd == "mission" and a.action == "list":
         from mcp_server.server import tool_list_missions
         _print(tool_list_missions())
+    elif a.cmd == "mission" and a.action in ("revoke", "inspect") and not a.mission_id.strip():
+        print("mission id is required", file=sys.stderr)
+        return 2
     elif a.cmd == "mission" and a.action == "revoke":
         mid = a.mission_id.strip()
         ms = store.missions()
