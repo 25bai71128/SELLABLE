@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -36,7 +37,7 @@ from apps.api.products import CATALOG  # noqa: E402
 from mcp_server import store  # noqa: E402
 
 SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "sellable", "version": "2.4.0"}
+SERVER_INFO = {"name": "sellable", "version": "2.5.1"}
 APPROVAL_TTL_S = 600
 MERCHANT = "SELLABLE-DEMO"
 
@@ -48,6 +49,15 @@ INSTRUCTIONS = (
     "rejected, read the rule_id and hint and adjust the basket; don't try to work around it."
 )
 
+SHOP_PROMPT = {
+    "name": "shop-within-mission",
+    "description": "Shop within a signed mission, from catalog search to an approved order.",
+    "arguments": [
+        {"name": "goal", "description": "What to shop for", "required": False},
+        {"name": "mission_id", "description": "Signed mission to use", "required": False},
+    ],
+}
+
 _ITEMS_SCHEMA = {"type": "array", "minItems": 1, "maxItems": 20,
                  "items": {"type": "object", "additionalProperties": False,
                            "properties": {"sku": {"type": "string"},
@@ -56,6 +66,7 @@ _ITEMS_SCHEMA = {"type": "array", "minItems": 1, "maxItems": 20,
 
 TOOLS: list[dict[str, Any]] = [
     {"name": "search_catalog",
+     "title": "Search the catalog",
      "description": "Search products by text, optionally filtered by category and maximum price "
                     "in rupees. Prices are server-side and authoritative.",
      "annotations": {"readOnlyHint": True},
@@ -66,20 +77,24 @@ TOOLS: list[dict[str, Any]] = [
          "cursor": {"type": "string", "description": "next_cursor from the previous page with the same filters"},
          "max_results": {"type": "integer", "minimum": 1, "maximum": 25, "default": 8}}}},
     {"name": "get_product",
+     "title": "View product details",
      "description": "Full record for one SKU: price, attributes, compatibility, policies, stock.",
      "annotations": {"readOnlyHint": True},
      "inputSchema": {"type": "object", "properties": {"sku": {"type": "string"}},
                      "required": ["sku"]}},
     {"name": "list_categories",
+     "title": "List product categories",
      "description": "All product categories with item counts.",
      "annotations": {"readOnlyHint": True},
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "list_missions",
+     "title": "List missions",
      "description": "Missions the user has signed: intent, budget, remaining budget, allowed and "
                     "forbidden categories, expiry. You can only buy inside one of these.",
      "annotations": {"readOnlyHint": True},
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "propose_purchase",
+     "title": "Propose a purchase",
      "description": "Ask the deterministic gateway to approve a basket for a mission. You send "
                     "only SKUs and quantities. On APPROVE you get a single-use approval_id valid "
                     "for 10 minutes; on REJECT you get the rule that refused it and a hint.",
@@ -88,6 +103,7 @@ TOOLS: list[dict[str, Any]] = [
          "justification": {"type": "string", "maxLength": 500}},
          "required": ["mission_id", "items"]}},
     {"name": "place_order",
+     "title": "Place an approved order",
      "description": "Execute a basket the gateway approved. Takes only the approval_id; the "
                     "amount is the catalog total of the approved basket. Each approval works once.",
      "annotations": {"destructiveHint": False, "idempotentHint": False},
@@ -95,19 +111,23 @@ TOOLS: list[dict[str, Any]] = [
                      "properties": {"approval_id": {"type": "string"}},
                      "required": ["approval_id"]}},
     {"name": "get_order",
+     "title": "View order details",
      "description": "Look up an order by id.",
      "annotations": {"readOnlyHint": True},
      "inputSchema": {"type": "object", "properties": {"order_id": {"type": "string"}},
                      "required": ["order_id"]}},
     {"name": "list_orders",
+     "title": "List orders",
      "description": "Orders placed so far, optionally for one mission.",
      "annotations": {"readOnlyHint": True},
      "inputSchema": {"type": "object", "properties": {"mission_id": {"type": "string"}}}},
     {"name": "get_policy",
+     "title": "View purchase rules",
      "description": "The deterministic rules that gate every purchase.",
      "annotations": {"readOnlyHint": True},
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "verify_audit_log",
+     "title": "Verify the audit log",
      "description": "Recompute the hash chain over every proposal, verdict and order.",
      "annotations": {"readOnlyHint": True},
      "inputSchema": {"type": "object", "properties": {}}},
@@ -129,7 +149,8 @@ POLICY: dict[str, Any] = {
         {"id": "R11/R12", "summary": "negotiation and protocol bounds"},
         {"id": "R7", "summary": "merchant allowlisted"},
         {"id": "R6", "summary": "at most 5 proposals per mission per 60 s"},
-        {"id": "SPEND", "summary": "already spent + this basket within the mission budget"},
+        {"id": "SPEND", "summary": "already spent + unused approvals + this basket within "
+                                  "the mission budget"},
         {"id": "STOCK", "summary": "enough stock left"},
     ],
     "payments": "simulated provider; orders are recorded locally and nothing is charged",
@@ -181,15 +202,25 @@ def _find_sku(sku: str) -> str | None:
     return s if s in CATALOG else None
 
 
+def _pending_paise(mission_id: str, now: int) -> int:
+    """Budget held by approvals that were minted but are not used, expired or denied yet."""
+    # A human-denied approval (merchant review) can never be placed, so it holds nothing.
+    return sum(a["amount_paise"] for a in store.approvals().values()
+               if a["mission_id"] == mission_id and not a["used"] and now < a["expires_at"]
+               and a.get("review") != "DENIED")
+
+
 def _mission_view(rec: dict[str, Any]) -> dict[str, Any]:
     spent = store.spent_paise(rec["mission_id"])
     now = int(time.time())
+    pending = _pending_paise(rec["mission_id"], now)
+    remaining = max(0, rec["budget_paise"] - spent - pending)
     status = ("revoked" if rec.get("revoked") else "expired" if now >= rec["expires_at"]
               else "active")
     return {"mission_id": rec["mission_id"], "intent": rec["intent"], "status": status,
             "budget": _inr(rec["budget_paise"]), "spent": _inr(spent),
-            "remaining": _inr(max(0, rec["budget_paise"] - spent)),
-            "remaining_paise": max(0, rec["budget_paise"] - spent),
+            "pending": _inr(pending), "remaining": _inr(remaining),
+            "remaining_paise": remaining,
             "allowed_categories": rec["allowed_categories"],
             "forbidden_categories": rec["forbidden_categories"],
             "expires_in_minutes": max(0, (rec["expires_at"] - now) // 60)}
@@ -212,8 +243,8 @@ def _singular(word: str) -> str:
     """Fold simple English plurals so "laptops" meets "laptop".
 
     The same rules as the buyer's planner, kept local because the MCP server
-    is standard library only. Applied to the query only; catalog text is
-    matched as written. Words ending -ss/-us/-is ("glass", "bus") stay put.
+    is standard library only. Applied to both query and catalog tokens.
+    Words ending -ss/-us/-is ("glass", "bus") stay put.
     """
     if len(word) > 4 and word.endswith("ies"):
         return word[:-3] + "y"
@@ -226,6 +257,41 @@ def _singular(word: str) -> str:
 
 def _search_cursor(offset: int) -> str:
     return base64.b64encode(str(offset).encode()).decode()
+
+
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_SEARCH_FILLER_WORDS = frozenset({"a", "an", "the", "about", "for", "of", "on", "with"})
+
+
+def _tokens(text: str) -> frozenset[str]:
+    return frozenset(_singular(w) for w in _WORD_RE.findall(text.lower()))
+
+
+def _index_entry(
+    sku: str, p: dict[str, Any]
+) -> tuple[
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+]:
+    attrs = p.get("attributes") or {}
+    name_t = _tokens(p["name"])
+    fam_t = _tokens(str(attrs.get("family", "")))
+    cat_t = _tokens(p["category"].replace("_", " "))
+    attr_vals = " ".join(
+        str(v).replace("_", " ")
+        for k, v in attrs.items()
+        if k != "family" and not isinstance(v, bool) and v is not None
+    )
+    attr_t = _tokens(attr_vals)
+    desc_t = _tokens(p.get("description", ""))
+    sku_t = _tokens(sku) | frozenset({sku.lower()})
+    all_t = name_t | fam_t | cat_t | attr_t | desc_t | sku_t
+    return name_t, fam_t, cat_t, attr_t, desc_t, sku_t, all_t
 
 
 def tool_search_catalog(query: str = "", category: str | None = None,
@@ -241,7 +307,10 @@ def tool_search_catalog(query: str = "", category: str | None = None,
                 raise ValueError("Non-canonical offset")
         except (ValueError, TypeError):
             return {"error": "Invalid cursor: use next_cursor from the previous search page"}
-    words = [_singular(w) for w in (query or "").lower().split()]
+    words = [_singular(w) for w in _WORD_RE.findall((query or "").lower())]
+    # Keep filler-only queries literal rather than turning them into catalog browsing.
+    words = [w for w in words if w not in _SEARCH_FILLER_WORDS] or words
+    word_set = frozenset(words)
     cat = (category or "").strip()
     if cat:
         categories = {p["category"].casefold(): p["category"] for p in CATALOG.values()}
@@ -249,22 +318,36 @@ def tool_search_catalog(query: str = "", category: str | None = None,
             valid = sorted(categories.values())
             return {"count": 0, "results": [], "valid_categories": valid, "hint": valid}
         cat = categories[cat.casefold()]
-    hits = []
+    if (query or "").strip() and not words:
+        return {"count": 0, "results": []}
+    hits: list[tuple[int, float, int, str, dict[str, Any]]] = []
     for sku, p in CATALOG.items():
         if cat and p["category"] != cat:
             continue
         if max_price_inr is not None and p["price_paise"] > max_price_inr * 100:
             continue
-        text = f"{sku} {p['name']} {p['category']} {p.get('description', '')} " \
-               f"{json.dumps(p.get('attributes', {}))}".lower()
-        if not all(w in text for w in words):
+        # Built per call: merchant.py and replay.py replace server.CATALOG after import.
+        name_t, fam_t, cat_t, attr_t, desc_t, sku_t, all_t = _index_entry(sku, p)
+        if not all(w in all_t for w in words):
             continue
-        hits.append((sku, p))
-    hits.sort(key=lambda sp: (-(sp[1].get("rating") or 0), sp[1]["price_paise"], sp[0]))
+        score = 0
+        if words:
+            score = sum(
+                (10 if w in name_t else 0)
+                + (6 if w in fam_t else 0)
+                + (4 if w in cat_t else 0)
+                + (2 if (w in attr_t or w in sku_t) else 0)
+                + (1 if w in desc_t else 0)
+                for w in words
+            )
+            if fam_t and fam_t == word_set:
+                score += 12
+        hits.append((-score, -(p.get("rating") or 0), p["price_paise"], sku, p))
+    hits.sort(key=lambda h: h[:4])
     n = max(1, min(25, int(max_results)))
     end = offset + n
     sold = _sold_counts()
-    page = {"count": len(hits), "results": [_product(s, p, sold=sold) for s, p in hits[offset:end]]}
+    page = {"count": len(hits), "results": [_product(s, p, sold=sold) for *_, s, p in hits[offset:end]]}
     if end < len(hits):
         page["next_cursor"] = _search_cursor(end)
     return page
@@ -292,6 +375,14 @@ def tool_list_missions() -> dict[str, Any]:
     return {"missions": ms}
 
 
+def _reject_basket(mission_id: Any, reason: str) -> dict[str, Any]:
+    out = {"decision": "REJECT", "rule_id": "INVALID_BASKET", "reason": reason}
+    # The items are not recorded: they failed validation and may be any size or shape.
+    store.append_audit({"type": "PROPOSAL",
+                        "mission_id": mission_id if isinstance(mission_id, str) else None, **out})
+    return out
+
+
 def tool_propose_purchase(mission_id: str, items: list[dict[str, Any]],
                           justification: str = "") -> dict[str, Any]:
     store.audit_entries()  # Refuse before changing local state.
@@ -301,10 +392,10 @@ def tool_propose_purchase(mission_id: str, items: list[dict[str, Any]],
                 not isinstance(row, dict) or set(row) != {"sku", "qty"} or
                 not isinstance(row["sku"], str) or not row["sku"].strip() or
                 type(row["qty"]) is not int or not 1 <= row["qty"] <= 50 for row in items)):
-        return {"decision": "REJECT", "rule_id": "INVALID_BASKET",
-                "reason": "Use 1–20 lines with only a SKU and integer quantity from 1 to 50."}
+        return _reject_basket(mission_id, "Use 1–20 lines with only a SKU and integer quantity "
+                                          "from 1 to 50.")
     if len({row["sku"].strip().upper() for row in items}) != len(items):
-        return {"decision": "REJECT", "rule_id": "INVALID_BASKET", "reason": "Combine duplicate SKUs."}
+        return _reject_basket(mission_id, "Combine duplicate SKUs.")
     rec = store.missions().get(mission_id)
     state = store.gateway_state()
     if rec is None:
@@ -342,14 +433,18 @@ def tool_propose_purchase(mission_id: str, items: list[dict[str, Any]],
                            "total": _inr(total), "lines": lines, "proposal_hash": v.proposal_hash}
 
     if v.decision == Decision.APPROVE:
+        # Unused approvals reserve budget, so two of them can never add up past it.
         spent = store.spent_paise(mission_id)
         sold = _sold_counts()
+        committed = spent + _pending_paise(mission_id, now)
         short = [s for s, q in basket if q > _stock_left(s, sold)]
-        if spent + total > rec["budget_paise"]:
+        if committed + total > rec["budget_paise"]:
             out.update(decision="REJECT", rule_id="SPEND",
-                       reason=f"{_inr(spent)} already spent; this basket would take the mission "
-                              f"to {_inr(spent + total)} of {_inr(rec['budget_paise'])}",
-                       hint=f"remaining budget is {_inr(rec['budget_paise'] - spent)}")
+                       reason=f"{_inr(spent)} already spent and {_inr(committed - spent)} held "
+                              f"by unused approvals; this basket would take the mission "
+                              f"to {_inr(committed + total)} of {_inr(rec['budget_paise'])}",
+                       hint=f"remaining budget is {_inr(rec['budget_paise'] - committed)}; "
+                            f"place or let expire the approvals you already hold")
         elif short:
             out.update(decision="REJECT", rule_id="STOCK", reason=f"not enough stock: {short}")
         else:
@@ -401,6 +496,8 @@ def tool_place_order(approval_id: str) -> dict[str, Any]:
     if any(s not in CATALOG or q > _stock_left(s, sold) for s, q in basket):
         return {"status": "REFUSED", "reason": "stock no longer available"}
     # Re-check at the money boundary: signature, budget and scope may have changed since approval.
+    # This stays the final authority; the reservation in propose_purchase only keeps the agent
+    # from being told APPROVE for a basket that cannot be paid.
     v = _evaluate(rec, basket, {"proposal_ts": {}, "aborted_missions": []})
     total = sum(CATALOG[s]["price_paise"] * q for s, q in basket)
     if v.decision != Decision.APPROVE or total != a["amount_paise"]:
@@ -461,22 +558,50 @@ def handle_message(msg: dict[str, Any]) -> str | None:
     req_id = msg.get("id")
     if req_id is None:  # notifications need no reply
         return None
+    params = msg.get("params")
+    if params is not None and not isinstance(params, dict):
+        return _error(req_id, -32602, "invalid params: expected an object")
     if method == "initialize":
-        asked = (msg.get("params") or {}).get("protocolVersion")
+        asked = (params or {}).get("protocolVersion")
         version = asked if asked in SUPPORTED_VERSIONS else SUPPORTED_VERSIONS[0]
-        return _result(req_id, {"protocolVersion": version, "capabilities": {"tools": {}},
+        return _result(req_id, {"protocolVersion": version,
+                                "capabilities": {"tools": {}, "prompts": {}},
                                 "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS})
     if method == "ping":
         return _result(req_id, {})
+    if method == "prompts/list":
+        return _result(req_id, {"prompts": [SHOP_PROMPT]})
+    if method == "prompts/get":
+        params = params or {}
+        if params.get("name") != SHOP_PROMPT["name"]:
+            return _error(req_id, -32602, "unknown prompt")
+        args = params.get("arguments", {})
+        allowed = {arg["name"] for arg in SHOP_PROMPT["arguments"]}
+        if not isinstance(args, dict) or any(
+            key not in allowed or not isinstance(value, str) for key, value in args.items()
+        ):
+            return _error(req_id, -32602, "expected optional strings: goal, mission_id")
+        goal = args.get("goal", "").strip() or "Help me shop within a signed mission."
+        lines = [f"Goal: {goal}"]
+        if mission_id := args.get("mission_id", "").strip():
+            lines.append(f"Mission ID: {mission_id}")
+        text = "\n".join(lines) + "\n\n" + INSTRUCTIONS
+        return _result(req_id, {"messages": [
+            {"role": "user", "content": {"type": "text", "text": text}}
+        ]})
     if method == "tools/list":
         return _result(req_id, {"tools": TOOLS})
     if method == "tools/call":
-        params = msg.get("params") or {}
-        fn = TOOL_FUNCS.get(params.get("name", ""))
+        params = params or {}
+        name = params.get("name", "")
+        if not isinstance(name, str):
+            return _error(req_id, -32602, "invalid params: tool name must be a string")
+        fn = TOOL_FUNCS.get(name)
         if fn is None:
-            return _error(req_id, -32602, f"unknown tool: {params.get('name')}")
+            return _error(req_id, -32602, f"unknown tool: {name}")
         try:
-            out = fn(**(params.get("arguments") or {}))
+            with store.locked():
+                out = fn(**(params.get("arguments") or {}))
             refused = isinstance(out, dict) and (out.get("decision") == "REJECT"
                                                  or out.get("status") == "REFUSED"
                                                  or "error" in out)
@@ -492,13 +617,21 @@ def handle_message(msg: dict[str, Any]) -> str | None:
 
 
 def serve() -> None:
-    for line in sys.stdin:
+    # Decode one line at a time so a byte that is not UTF-8 is a parse error for that line,
+    # not the end of the whole session (the text stream would raise before we could answer).
+    for raw in getattr(sys.stdin, "buffer", sys.stdin):
+        try:
+            line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        except UnicodeDecodeError:
+            sys.stdout.write(_error(None, -32700, "parse error") + "\n")
+            sys.stdout.flush()
+            continue
         line = line.strip()
         if not line:
             continue
         try:
             msg = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # bad JSON or a number with too many digits
             sys.stdout.write(_error(None, -32700, "parse error") + "\n")
             sys.stdout.flush()
             continue
@@ -514,15 +647,17 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     argv = sys.argv[1:]
-    if argv and argv[0] == "serve" and "--http" in argv:
+    if len(argv) > 1 and argv[0] == "serve":
         import argparse
-        ap = argparse.ArgumentParser(prog="sellable-mcp serve --http")
-        ap.add_argument("--http", action="store_true")
+        ap = argparse.ArgumentParser(prog="sellable-mcp serve")
+        ap.add_argument("--http", action="store_true", help="serve over HTTP instead of stdio")
         ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
-        ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
+        ap.add_argument("--port", type=int, default=os.environ.get("PORT", 8765))
         ap.add_argument("--sandbox", action="store_true",
                         help="public demo: a throwaway store and signed demo mission per session")
         a = ap.parse_args(argv[1:])
+        if not a.http:
+            ap.error("--host, --port and --sandbox require --http")
         from mcp_server.http_server import run
         run(a.host, a.port, a.sandbox)
         return

@@ -1,4 +1,5 @@
-.PHONY: install run check dev truth verify-readme test smoke seed eval audit-verify audit-trace verify demo-capture clean
+.PHONY: install run check dev truth verify-readme test coverage smoke seed eval audit-verify audit-trace verify demo-capture clean
+.PHONY: ci redteam demo-ready demo-check
 
 install:
 	pip install -r apps/api/requirements.txt -r apps/api/requirements-dev.txt
@@ -28,6 +29,11 @@ verify-readme:
 test:
 	pytest -q
 
+# Same suite with coverage, mirroring the CI coverage job (issue #145).
+# Writes coverage.xml next to the per-file terminal report.
+coverage:
+	pytest -q --cov=apps/api/gateway --cov=mcp_server --cov-report=term-missing --cov-report=xml:coverage.xml
+
 # Everything CI runs, in the order CI runs it, so a green run here means a
 # green run there. This exists because a README whose test count had
 # drifted from docs/generated/truth.json turned CI red on a branch whose
@@ -37,7 +43,7 @@ test:
 ci:
 	python scripts/doctor.py
 	pytest -q
-	ruff check apps/api/gateway/ mcp_server/ examples/
+	ruff check .
 	mypy --strict apps/api/gateway/
 	python scripts/verify_readme.py
 	python scripts/final_verify.py --strict
