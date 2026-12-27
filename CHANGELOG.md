@@ -9,6 +9,8 @@ on PyPI as `sellable-mcp`.
 ## [Unreleased]
 
 ### Added
+- `examples/anthropic_tools_agent.py`: SELLABLE's MCP tools in a manual tool-use loop on the
+  Anthropic Messages API, with scripted tests that need no API key. The SDK is optional.
 - `sellable-mcp catalog search --cursor` prints the next page of results. An invalid cursor exits with code 1 (#275, by [haseeb786-code](https://github.com/haseeb786-code)).
 
 ### Fixed
