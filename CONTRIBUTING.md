@@ -24,13 +24,25 @@ Look for `"passed": true` and one simulated order. [First-run feedback](https://
    (one area, no money path) or [`help wanted`](https://github.com/HarshDubey23/SELLABLE/labels/help%20wanted)
    (bigger, or needs a design note first).
 2. Check that no open pull request already links to it.
-3. Comment that you are taking it. One person per issue. If a claimed issue has
-   no pull request or update after 7 days, anyone may pick it up.
+3. Comment that you are taking it, then start. You don't need to wait to be
+   assigned. One person per issue. If a claimed issue has no pull request or
+   update after 7 days, anyone may pick it up.
 4. Questions about the approach belong on the issue, before the code.
+
+## Winter of Code (WOCS & SWoC) contributors
+
+If you are contributing through Winter of Code Social (WOCS) 2026 or Social Winter of Code (SWoC) Season 7:
+
+1. Pick an unassigned issue labelled `good first issue` that has no open pull request.
+2. Comment on the issue to get assigned before you start.
+3. Follow the setup steps below and run `python scripts/ci.py` locally.
+4. Open a focused pull request that references `Fixes #<issue-number>`.
+
+For WOCS, the `wocs` label plus a level label (`level 1`, `level 2`, or `level 3`) is applied before merge. Please avoid typo-only or bulk automated pull requests.
 
 ## Set up
 
-Python 3.10 or newer. Node 22 only if you touch `sdk/typescript`.
+Python 3.11 or newer. Node 22 only if you touch `sdk/typescript`.
 
 ```bash
 git clone https://github.com/<your-fork>/SELLABLE.git
@@ -59,7 +71,7 @@ reporting with the line it prints.
 | `mcp_server/` | MCP server, CLI, merchant service, Python client, framework adapters. Standard library only. | `pytest -q tests/mcp` | `store.py` is money path |
 | `apps/api/gateway/` | Pure policy engine, rules R1-R12 | `pytest -q tests/gateway tests/invariants` | High: read AGENTS.md first |
 | `apps/api/` (rest) | FastAPI app, approvals, execution, webhooks, audit | `pytest -q` | High near `approval.py`, `execution*.py`, `webhook/`, `audit/` |
-| `sdk/typescript/` | TypeScript client | `cd sdk/typescript && npm install && npm run build` | Low |
+| `sdk/typescript/` | TypeScript client | `cd sdk/typescript && npm ci && npm run build` | Low |
 | `examples/`, `docs/` | Examples and guides | `pytest -q tests/mcp tests/test_docs_do_not_drift.py` | Low |
 | `eval/` | Benchmarks and the prompt-injection evaluation | see `eval/` READMEs | Results must come from runs |
 
@@ -68,8 +80,11 @@ reporting with the line it prints.
 1. `make ci` (or `python scripts/ci.py`) passes. It runs what CI runs, in the same order.
 2. New behaviour has a test. For anything near money, test the refusal path
    as well as the happy path.
-3. If you changed tests, rules or the catalog, run `make truth` so the README's
-   numbers still match `docs/generated/truth.json`. Never edit that file by hand.
+3. Don't commit `docs/generated/truth.json`, the README counts or
+   `CHANGELOG.md`. The maintainer regenerates the first two on `main` before
+   each release and adds your CHANGELOG line, with your handle, when merging.
+   Put that line in the pull request description instead. This keeps pull
+   requests from conflicting with each other.
 4. Read the invariants in [AGENTS.md](AGENTS.md). A change that breaks one of
    them will not be merged, however useful it is otherwise.
 
@@ -78,14 +93,24 @@ Every PR gets an automated review comment plus a human review.
 
 ## What review looks like
 
-- A maintainer aims to give a first response within 3 days. If a week passes
-  with no reply, comment on the pull request to bring it back up.
+- Most pull requests from contributors have been merged within a day. If three
+  days pass with no reply, comment on the pull request to bring it back up.
+- The first time you contribute, CI waits until a maintainer approves the run.
+  You don't need to do anything.
 - Reviews check, in order: the AGENTS.md invariants, the refusal path for
   anything near money, tests for changed behaviour, then readability.
 - Changes are merged with a squash merge. Your commit message becomes the
   title of the squashed commit, so keep it imperative and specific.
 - Contributors are credited in the CHANGELOG entry for the release that ships
   their change.
+
+## Using AI tools
+
+You may use AI coding tools. Say so in the pull request: which tool, which
+parts it wrote, and how you checked them. You are responsible for every line
+you submit, so read and run it before you open the pull request. Pull requests
+that look generated and unchecked (wrong file paths, invented APIs, tests that
+don't run) will be closed.
 
 See [MAINTAINERS.md](MAINTAINERS.md) for who reviews and how decisions are made.
 
