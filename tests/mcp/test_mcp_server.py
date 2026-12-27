@@ -420,6 +420,23 @@ def test_place_order_stays_the_final_budget_check(setup):
     assert len(c.tool("list_orders", mission_id=mid)["orders"]) == 1
 
 
+def test_invalid_baskets_are_rejected_and_audited(setup):
+    c, mid, home = setup
+    sku = cheapest(c, "books")
+    bad = [[], [{"sku": sku, "qty": 1.9}], [sku], [{"sku": sku, "qty": 51}],
+           [{"sku": sku, "qty": 1}] * 21, [{"sku": sku, "qty": 1}, {"sku": sku.lower(), "qty": 2}]]
+    for items in bad:
+        r = c.tool("propose_purchase", mission_id=mid, items=items)
+        assert r["decision"] == "REJECT" and r["rule_id"] == "INVALID_BASKET", (items, r)
+        assert "approval_id" not in r
+    log = (home / "audit.jsonl").read_text(encoding="utf-8")
+    bodies = [json.loads(line)["body"] for line in log.splitlines()]
+    assert sum(b.get("rule_id") == "INVALID_BASKET" for b in bodies) == len(bad)
+    assert c.tool("verify_audit_log")["ok"] is True
+    ok = c.tool("propose_purchase", mission_id=mid, items=[{"sku": sku, "qty": 1}])
+    assert ok["decision"] == "APPROVE", ok
+
+
 def test_editing_the_budget_on_disk_breaks_the_signature(setup):
     c, mid, home = setup
     f = home / "missions.json"

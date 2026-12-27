@@ -20,6 +20,7 @@ on PyPI as `sellable-mcp`.
 - The sandbox uses the default budget or time limit when the one in the mission URL is infinite. It used to drop the connection (#97, by [SaltGardenia](https://github.com/SaltGardenia)).
 - `sellable-mcp serve --http` gives a clear error for a port it cannot use, also when the port comes from `PORT`. It used to print a traceback (#270, by [SaltGardenia](https://github.com/SaltGardenia)).
 - The setup page shows an `http://` address when you open it through localhost or an IP address (#279, by [SaltGardenia](https://github.com/SaltGardenia)).
+- The gateway's `evaluate()` rejects a proposal with no items (`INPUT_MISSING`) instead of approving it, so callers other than the MCP tool cannot mint an approval for an empty basket, and `propose_purchase` writes its `INVALID_BASKET` rejections to the audit log like its other early rejections (#38).
 - A damaged missions file ends a CLI command with exit code 2 and one line that names the file, instead of a traceback (#272, by [SaltGardenia](https://github.com/SaltGardenia)).
 - The merchant setup explains in one line why the Shopify CLI failed or timed out, and leaves out tokens (#286, by [SaltGardenia](https://github.com/SaltGardenia)).
 - `sellable-mcp catalog search` exits with code 1 when the category does not exist (#274, by [haseeb786-code](https://github.com/haseeb786-code)).
