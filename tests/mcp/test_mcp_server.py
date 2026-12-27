@@ -825,6 +825,8 @@ def test_cli_config_with_uv_uses_uvx(monkeypatch):
      "books, stationery are both allowed and forbidden"),
     (["--budget", "-500", "--category", "books"], "--budget must be"),
     (["--budget", "0", "--category", "books"], "--budget must be"),
+    (["--budget", "1e308", "--category", "books"], "--budget must be"),
+    (["--budget", "100", "--category", "books", "--hours", "1e308"], "--hours must be"),
     (["--budget", "0.001", "--category", "books"], "--budget must be"),
     (["--budget", "nan", "--category", "books"], "--budget must be"),
     (["--budget", "inf", "--category", "books"], "--budget must be"),
@@ -836,6 +838,7 @@ def test_cli_config_with_uv_uses_uvx(monkeypatch):
 ])
 def test_cli_mission_new_refuses_unusable_missions(tmp_path, args, message):
     r = cli(tmp_path, "mission", "new", *args)
+    assert "Traceback" not in r.stderr
     assert r.returncode == 2 and message in r.stderr
     assert not (tmp_path / "missions.json").exists()
     assert not (tmp_path / "audit.jsonl").exists()
