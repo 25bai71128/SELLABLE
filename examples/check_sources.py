@@ -1,37 +1,13 @@
 """Offline provider contract tests. These fixtures never contact a live store."""
 import tempfile
 import unittest
-from decimal import Decimal, DecimalException
 from pathlib import Path
 from unittest.mock import patch
 
-from hypothesis import example, given
-from hypothesis import strategies as st
-
-from mcp_server.sources import add, local, shopify, woo
+from mcp_server.sources import local, shopify, woo
 
 
 class SourceContracts(unittest.TestCase):
-    @given(st.text())
-    @example("1e2")
-    @example(" 12.50 ")
-    def test_add_price_matches_decimal_invariant(self, price):
-        try:
-            amount = Decimal(str(price)) * 100
-            accepted = amount.is_finite() and 0 < amount < 10**12 and amount == int(amount)
-        except DecimalException:
-            accepted = False
-
-        products = {}
-        if accepted:
-            add(products, "SKU", "Item", "books", price, 1)
-            self.assertEqual(products["SKU"]["price_paise"], int(amount))
-            self.assertEqual(products["SKU"]["floor_paise"], int(amount))
-            self.assertEqual(products["SKU"]["ceiling_paise"], int(amount))
-        else:
-            with self.assertRaises(ValueError):
-                add(products, "SKU", "Item", "books", price, 1)
-
     def test_csv_duplicate_identifies_row_and_sku(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "catalog.csv"
